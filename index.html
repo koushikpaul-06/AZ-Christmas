@@ -425,13 +425,18 @@
   const placeFrames = () => {
     const W = innerWidth, H = innerHeight;
     const bw = Math.max(W * 1.22, H * 1.22 * 780 / 1686), bh = bw * 1686 / 780, s = bw / 780;
-    // centre the decoration stack on the fireplace opening (image y 760-1040)
-    const decos = document.getElementById("decos");
-    const mid = H - bh + 50 + 900 * s;
-    decos.style.top = Math.max(110, mid - decos.offsetHeight / 2) + "px";
     Object.assign(framesEl.style, { left: (W - bw + 160 * s) + "px", top: (H - bh + 50 + 570 * s) + "px", width: 460 * s + "px", height: 90 * s + "px" });
   };
   addEventListener("resize", placeFrames); placeFrames();
+  // Decoration stack on the right: as low as it can sit beside the fireplace without touching the tree's slope
+  const placeDecos = () => {
+    const decos = document.getElementById("decos"), t = tree.getBoundingClientRect(), d = decos.getBoundingClientRect();
+    const px = (d.left - 14 - t.left) / t.width * 900;          // tree image: right edge x = 518 + (y - 50) * .54 (900x824 px)
+    const py = 50 + (px - 518) / .54;
+    const bottom = t.top + Math.max(py, 0) / 824 * t.height;
+    decos.style.top = Math.max(96, Math.min(bottom - d.height, innerHeight - d.height - 16)) + "px";
+  };
+  addEventListener("resize", () => requestAnimationFrame(placeDecos)); requestAnimationFrame(placeDecos);
   addEventListener("resize", placeGift); placeGift();
   // Tapping the delivered gift: it shakes, pops in a burst of sparkles and Santa's letter flies out and unfolds
   const letterWrap = document.getElementById("letterWrap"), letter = document.getElementById("letter"),
