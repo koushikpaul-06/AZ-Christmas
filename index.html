@@ -621,7 +621,7 @@
   const giftHit = (x, y) => {
     if (!gift.classList.contains("ready") || letterOpen) return false;
     const r = gift.getBoundingClientRect();
-    return x > r.left + r.width * .08 && x < r.right - r.width * .08 && y > r.top + r.height * .05 && y < r.bottom - r.height * .04;
+    return x > r.left - 6 && x < r.right + 6 && y > r.top - 6 && y < r.bottom + 6;
   };
   const burst = (cx, cy) => {
     for (let i = 0; i < 18; i++) {
@@ -685,13 +685,24 @@
   document.getElementById("letterClose").addEventListener("click", () => closeLetter());
   letterBackdrop.addEventListener("click", () => closeLetter());
   addEventListener("keydown", e => { if (e.key === "Escape") closeLetter(); });
-  // the tree's box overlaps the gift, so catch taps on the gift before anything else sees them
+  // The tree's box overlaps the gift, so catch taps on the gift before anything else sees them.
+  // The letter opens on finger-up, and for a moment after opening every stray click is ignored:
+  // on phones the browser fires a "click" after the tap, which would otherwise land on the dimmed
+  // backdrop and close the letter straight away.
+  let giftDown = false, openedAt = 0;
+  const onTreeAt = (e) => { const r = tree.getBoundingClientRect(); return e.target.closest && e.target.closest(".tree") && onTree((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height); };
   document.addEventListener("pointerdown", e => {
-    if (giftHit(e.clientX, e.clientY)) {
-      const r = tree.getBoundingClientRect();
-      if (e.target.closest(".tree") && onTree((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)) return;
-      e.stopPropagation(); e.preventDefault(); openLetter();
-    }
+    giftDown = false;
+    if (!giftHit(e.clientX, e.clientY) || onTreeAt(e)) return;
+    giftDown = true; e.stopPropagation(); e.preventDefault();
+  }, true);
+  document.addEventListener("pointerup", e => {
+    if (!giftDown) return;
+    giftDown = false; e.stopPropagation();
+    if (giftHit(e.clientX, e.clientY)) { openedAt = performance.now(); openLetter(); }
+  }, true);
+  document.addEventListener("click", e => {
+    if (performance.now() - openedAt < 900) { e.stopPropagation(); e.preventDefault(); }
   }, true);
 
 
