@@ -319,44 +319,101 @@
   const fireFront = document.getElementById("fireFront");
   let fScale = 1;
 
-  // WebGL fire: rising fractal noise shaped into a flame, ramped from deep red to a white-gold core
-  const gl = flamesCv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
-  let prog, uT;
+  // WebGL fire: rising noise shaped into a flame, ramped from deep red to a white-gold core.
+  // Noise comes from a random texture (hardware filtered), so it works the same on phone GPUs with low float precision.
+  let gl = flamesCv.getContext("webgl", { premultipliedAlpha: true, alpha: true, antialias: false });
+  let prog, uT, glOK = false;
   if (gl) {
-    const vs = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
-    const fs = `precision mediump float;
-      uniform float t; uniform vec2 res;
-      float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-      float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-        return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
-      float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<5;i++){v+=a*n(p);p=p*2.03+vec2(1.7,9.2);a*=.5;}return v;}
-      void main(){
-        vec2 uv=gl_FragCoord.xy/res;
-        vec2 q=vec2((uv.x-.49)*${(FW / FH).toFixed(3)}, uv.y-${((FH - (BASE - FY)) / FH).toFixed(3)});
-        float y=max(q.y,0.);
-        float nz=fbm(vec2(q.x*7.,q.y*4.-t*2.6));
-        float nz2=fbm(vec2(q.x*13.+3.,q.y*7.-t*3.8));
-        float hw=mix(.36,.06,clamp(y/.45,0.,1.));             // flame narrows as it rises
-        float x=q.x+(nz-.5)*.2*smoothstep(0.,.35,y);
-        float d=abs(x)/max(hw,.001);
-        float f=(1.-d)*1.05-y*1.75+(nz-.5)*1.35+(nz2-.5)*.6;
-        f*=smoothstep(-.03,.03,q.y);
-        float i=clamp(f,0.,1.);
-        vec3 c=mix(vec3(.62,.07,.02),vec3(1.,.33,.05),smoothstep(.0,.3,i));
-        c=mix(c,vec3(1.,.66,.16),smoothstep(.25,.6,i));
-        c=mix(c,vec3(1.,.93,.66),smoothstep(.6,.95,i));
-        float a=smoothstep(.02,.28,i);
-        gl_FragColor=vec4(c*a,a);
-      }`;
-    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
-    prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
-    gl.linkProgram(prog); gl.useProgram(prog);
-    const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
-    const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-    uT = gl.getUniformLocation(prog, "t");
+    try {
+      const vs = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
+      const fs = `#ifdef GL_FRAGMENT_PRECISION_HIGH
+        precision highp float;
+        #else
+        precision mediump float;
+        #endif
+        uniform float t; uniform vec2 res; uniform sampler2D nt;
+        float n(vec2 p){return texture2D(nt,p/64.).r;}
+        float fbm(vec2 p){float v=0.,a=.5;for(int i=0;i<4;i++){v+=a*n(p);p=p*2.03+vec2(17.,9.);a*=.5;}return v/.9375;}
+        void main(){
+          vec2 uv=gl_FragCoord.xy/res;
+          vec2 q=vec2((uv.x-.49)*${(FW / FH).toFixed(3)}, uv.y-${((FH - (BASE - FY)) / FH).toFixed(3)});
+          float y=max(q.y,0.);
+          float nz=fbm(vec2(q.x*7.,q.y*4.-t*2.6));
+          float nz2=fbm(vec2(q.x*13.+3.,q.y*7.-t*3.8));
+          float hw=mix(.36,.06,clamp(y/.45,0.,1.));
+          float x=q.x+(nz-.5)*.2*smoothstep(0.,.35,y);
+          float d=abs(x)/max(hw,.001);
+          float f=(1.-d)*1.05-y*1.75+(nz-.5)*1.35+(nz2-.5)*.6;
+          f*=smoothstep(-.03,.03,q.y);
+          float i=clamp(f,0.,1.);
+          vec3 c=mix(vec3(.62,.07,.02),vec3(1.,.33,.05),smoothstep(.0,.3,i));
+          c=mix(c,vec3(1.,.66,.16),smoothstep(.25,.6,i));
+          c=mix(c,vec3(1.,.93,.66),smoothstep(.6,.95,i));
+          float a=smoothstep(.02,.28,i);
+          gl_FragColor=vec4(c*a,a);
+        }`;
+      const sh = (type, src) => {
+        const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error("link");
+      gl.useProgram(prog);
+      const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(prog, "p"); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      // 64x64 random noise texture, wrapping, smoothly filtered
+      const N = 64, px = new Uint8Array(N * N * 4);
+      for (let i = 0; i < N * N; i++) { const v = Math.random() * 255; px[i * 4] = px[i * 4 + 1] = px[i * 4 + 2] = v; px[i * 4 + 3] = 255; }
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.uniform1i(gl.getUniformLocation(prog, "nt"), 0);
+      uT = gl.getUniformLocation(prog, "t");
+      glOK = true;
+    } catch (e) { glOK = false; }
   }
+  if (!glOK) gl = null;
+
+  // Fallback fire for browsers where WebGL is missing or draws nothing: animated flame tongues on a 2D canvas
+  const fb = document.createElement("canvas"); fb.className = "fire flames"; fb.style.display = "none";
+  flamesCv.after(fb);
+  const fctx = fb.getContext("2d");
+  const rnd0 = (a, b) => a + Math.random() * (b - a);
+  const mkT = (bx, w, tx, ty) => ({ bx: bx - FX, w, tx: tx - FX, h: BASE - ty,
+    p: [rnd0(0, 6.3), rnd0(0, 6.3), rnd0(0, 6.3)], f: [rnd0(1.6, 2.6), rnd0(2.2, 3.4), rnd0(1.2, 2)] });
+  const LAYERS = [
+    { cols: ["#ff4e12", "#ff7f22", "#ffae3a"], amp: .2, tongues: [mkT(328,62,316,888), mkT(368,80,374,826), mkT(410,70,428,852), mkT(448,50,462,900), mkT(352,50,340,872)] },
+    { cols: ["#ff9524", "#ffbb42", "#ffd877"], amp: .22, tongues: [mkT(348,52,342,912), mkT(384,64,388,862), mkT(420,52,430,896)] },
+    { cols: ["#fff4d2", "#ffe7a0", "#ffd36f"], amp: .25, tongues: [mkT(374,42,378,914), mkT(404,32,410,938)] }
+  ];
+  const drawFallback = (t) => {
+    const BY = BASE - FY;
+    fctx.clearRect(0, 0, FW, FH);
+    LAYERS.forEach((L, li) => {
+      const g = fctx.createLinearGradient(0, BY, 0, BY - 170);
+      g.addColorStop(0, L.cols[0]); g.addColorStop(.55, L.cols[1]); g.addColorStop(1, L.cols[2]);
+      fctx.fillStyle = g;
+      fctx.beginPath();
+      L.tongues.forEach(tg => {
+        const n = (i) => Math.sin(t * tg.f[i] + tg.p[i]) * .65 + Math.sin(t * tg.f[i] * 2.3 + tg.p[(i + 1) % 3]) * .35;
+        const hgt = tg.h * (1 + L.amp * n(0)), sway = n(1) * tg.w * .22, bend = n(2) * tg.w * .3;
+        const tx = tg.tx + sway, ty = BY - hgt, x0 = tg.bx - tg.w / 2, x1 = tg.bx + tg.w / 2;
+        fctx.moveTo(x0, BY);
+        fctx.bezierCurveTo(x0 - tg.w * .1, BY - hgt * .5, tx - tg.w * .35 + bend, ty + hgt * .42, tx, ty);
+        fctx.bezierCurveTo(tx + tg.w * .08 + bend * .5, ty + hgt * .32, x1 + tg.w * .12, BY - hgt * .42, x1, BY);
+        fctx.quadraticCurveTo(tg.bx, BY + tg.w * .15, x0, BY);
+      });
+      fctx.fill();
+    });
+  };
+  const useFallback = () => { gl = null; flamesCv.style.display = "none"; fb.style.display = ""; };
+  let glChecked = false;
+  if (!gl) useFallback();
 
   const placeFire = () => {
     const W = innerWidth, H = innerHeight;
@@ -367,12 +424,13 @@
     }
     fScale = bw / 780;
     const dpr = Math.min(devicePixelRatio || 1, 2);
-    for (const cv of [flamesCv, embersCv]) {
+    for (const cv of [flamesCv, embersCv, fb]) {
       cv.style.left = offX + FX * fScale + "px"; cv.style.top = offY + FY * fScale + "px";
       cv.style.width = FW * fScale + "px"; cv.style.height = FH * fScale + "px";
       cv.width = Math.round(FW * fScale * dpr); cv.height = Math.round(FH * fScale * dpr);
     }
     ectx.setTransform(embersCv.width / FW, 0, 0, embersCv.height / FH, 0, 0);   // draw embers in image units
+    fctx.setTransform(fb.width / FW, 0, 0, fb.height / FH, 0, 0);
     if (gl) { gl.viewport(0, 0, flamesCv.width, flamesCv.height); gl.uniform2f(gl.getUniformLocation(prog, "res"), flamesCv.width, flamesCv.height); }
   };
 
@@ -383,7 +441,19 @@
   let fireOn = false, lastT = 0, fireRAF = 0, t0 = performance.now();
   const tickFire = (now) => {
     const dt = Math.min((now - lastT) / 1000, .05); lastT = now;
-    if (gl) { gl.uniform1f(uT, (now - t0) / 1000); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); }
+    if (gl) {
+      gl.uniform1f(uT, ((now - t0) / 1000) % 600);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (!glChecked) {                                            // make sure the GPU actually drew a flame
+        glChecked = true;
+        const px = new Uint8Array(4 * 9); let lit = 0;
+        const cx = Math.round(flamesCv.width * .49), cy = Math.round(flamesCv.height * ((FH - (BASE - FY)) / FH + .06));
+        gl.readPixels(cx - 1, cy, 3, 3, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        for (let i = 3; i < px.length; i += 4) lit += px[i];
+        if (gl.getError() !== gl.NO_ERROR || lit < 40) useFallback();
+      }
+    }
+    if (!gl) drawFallback(now / 1000);
     if (Math.random() < .18) embers.push({ x: rnd(345, 432) - FX, y: BASE - FY - rnd(15, 60), vx: rnd(-10, 10), vy: rnd(-45, -80), ph: rnd(0, 6.3), life: 0, max: rnd(1.4, 2.4), r: rnd(1.2, 2.2) });
     ectx.clearRect(0, 0, FW, FH);
     for (let i = embers.length - 1; i >= 0; i--) {
